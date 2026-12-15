@@ -1,4 +1,4 @@
-import { seal, unlock, read, unpack } from './protocol.js'
+import { seal, unlock, read, unpack, statusIdentifier } from './protocol.js'
 const $ = selector => document.querySelector(selector)
 const icons = {
   help:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 5 2.2Q12 12 12 14m0 3h.01',
@@ -23,16 +23,27 @@ $('#theme').onclick=()=>icon($('#theme i'),document.documentElement.classList.to
 $('#help').onclick=()=>$('dialog').showModal()
 $('#close').onclick=()=>$('dialog').close()
 
-const secret=$('#secret'), form=$('form'), output=$('#result textarea'), action=$('#action'), error=$('[role=alert]')
+const secret=$('#secret'), form=$('form'), output=$('#result textarea'), action=$('#action'), error=$('section > [role=alert]')
+const limit=2000, lengthWarning=$('#lengthWarning')
+function checkLength(){
+  const length=secret.value.length
+  $('#count').textContent=length.toLocaleString('en-US')+' / 2,000'
+  lengthWarning.textContent=length>limit?'This secret exceeds 2,000 characters. Shorten it before creating a link.':''
+  secret.setAttribute('aria-invalid',String(length>limit))
+  return length<=limit
+}
 secret.onpaste=event=>{
-  const pasted=event.clipboardData.getData('text/plain')
-  if(secret.value.length-secret.selectionEnd+secret.selectionStart+pasted.length>secret.maxLength){
+  const pasted=event.clipboardData?.getData('text/plain').replace(/\r\n?/g,'\n')
+  const retained=secret.value.length-(secret.selectionEnd-secret.selectionStart)
+  if(pasted && retained+pasted.length>limit){
     event.preventDefault()
-    error.textContent='Paste cancelled. The secret would exceed 2,000 characters.'
+    lengthWarning.textContent='Paste cancelled. The secret would exceed 2,000 characters. Nothing was changed.'
   }
 }
-secret.addEventListener('input',()=>{error.textContent=''})
-secret.oninput=()=>$('#count').textContent=secret.value.length.toLocaleString('en-US')+' / 2,000'
+secret.oninput=()=>{
+  error.textContent=''
+  checkLength()
+}
 $('#generate').onclick=()=>{
   const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
   secret.value=Array.from(crypto.getRandomValues(new Uint8Array(24)),n=>alphabet[n%64]).join('')
@@ -116,6 +127,7 @@ function show(text,title,description,label){
 }
 form.onsubmit=async event=>{
   event.preventDefault()
+  if(!checkLength()) return
   if(!secret.value.trim()) {error.textContent='Enter a secret first.';return}
   error.textContent=''
   const protectedLink=protect.open
@@ -126,13 +138,13 @@ form.onsubmit=async event=>{
   }
   for(const control of form.elements) control.disabled=true
   try{
-    const {token,payload,code}=await seal(secret.value,protectedLink?pass.value:null)
+    const {token,payload,code,statusId}=await seal(secret.value,protectedLink?pass.value:null)
     if(current!==generation) return
-    await post('/create',{token,payload,ttl:+$('#ttl').value,views:+$('#views').value})
+    await post('/create',{token,payload,statusId,ttl:+$('#ttl').value,views:+$('#views').value})
     if(current!==generation) return
     secret.value=pass.value=''
     const choice=id=>$(id).selectedOptions[0].text
-    show(location.origin+(protectedLink?'/#p1.':'/#s2.')+code,'Your link is ready',
+    show(location.origin+(protectedLink?'/#p2.':'/#s2.')+code,'Your link is ready',
       (protectedLink?'Share the passphrase separately. ':'Anyone with this link can reveal the secret. ')+'Expires in '+choice('#ttl')+' or after '+choice('#views')+'.','Copy link')
   }catch(e){
     if(current!==generation) return
@@ -141,7 +153,22 @@ form.onsubmit=async event=>{
     pass.disabled=!protect.open
   }
 }
-async function reveal(bytes,legacy,protectedLink){
+function unavailable(description='This link is invalid, expired, or out of views.'){
+  $('#prompt').hidden=true
+  phrase.value=''
+  error.textContent=''
+  panel('Link unavailable',description,'',null)
+}
+async function available(statusId){
+  try{
+    await post('/status',{statusId})
+    return true
+  }catch(e){
+    if(e.message==='404') return false
+    throw e
+  }
+}
+async function reveal(bytes,legacy,protectedLink,statusId){
   if(protectedLink && phrase.value.length<12){
     error.textContent='Enter the passphrase from the sender.'
     return
@@ -162,27 +189,58 @@ async function reveal(bytes,legacy,protectedLink){
   }catch(e){
     if(current!==generation) return
     if(e.message==='429') error.textContent='Too many requests. Wait a minute and try again.'
-    else if(e.message==='404' && protectedLink) error.textContent='Incorrect passphrase or link unavailable.'
-    else if(e.message==='404') panel('Link unavailable','This link is invalid, expired, or out of views.','')
+    else if(e.message==='404' && protectedLink){
+      // Distinguish a wrong phrase from a link consumed in another tab.
+      const active=statusId ? await available(statusId).catch(()=>null) : null
+      if(current!==generation) return
+      if(active===false) unavailable()
+      else error.textContent=active?'Incorrect passphrase. Try again.':'Incorrect passphrase or link unavailable.'
+    }
+    else if(e.message==='404') unavailable()
     else error.textContent='Could not verify or reveal the secret. A view may have been used.'
   }finally{
     phrase.disabled=action.disabled=false
   }
 }
-if(location.hash){
-  const code=location.hash.slice(1)
-  history.replaceState(null,'','/')
+async function openLink(code){
+  // The original p1 format has no lookup independent of the passphrase.
+  const oldProtected=code.startsWith('p1.')
+  const protectedLink=oldProtected || code.startsWith('p2.')
+  const legacy=!protectedLink && !code.startsWith('s2.')
+  let bytes
   try{
-    const protectedLink=code.startsWith('p1.')
-    const legacy=!protectedLink && !code.startsWith('s2.')
-    const bytes=unpack(legacy?code:code.slice(3),32)
-    panel('A secret for you','Revealing the secret uses a view. This may be your only chance to read it.',
-      'Reveal secret',()=>reveal(bytes,legacy,protectedLink))
+    bytes=unpack(legacy?code:code.slice(3),32)
+  }catch{
+    panel('Invalid link','Ask the sender for the complete link.','',null)
+    return
+  }
+  const current=generation
+  panel('Checking link…','No view will be used.','',null)
+  try{
+    const statusId=oldProtected?null:await statusIdentifier(bytes,protectedLink,legacy)
+    const active=oldProtected || await available(statusId)
+    if(current!==generation) return
+    if(!active) return unavailable()
+    panel(oldProtected?'Passphrase required':'A secret for you',
+      'Revealing the secret uses a view. This may be your only chance to read it.',
+      'Reveal secret',()=>reveal(bytes,legacy,protectedLink,statusId))
     $('#prompt').hidden=!protectedLink
     phrase.onkeydown=event=>{if(event.key==='Enter') action.click()}
-  }catch{
-    panel('Invalid link','Ask the sender for the complete link.','')
+  }catch(e){
+    if(current!==generation) return
+    panel('Could not check link',e.message==='429'?'Wait a minute and try again.':'Check your connection and try again.',
+      'Try again',()=>openLink(code))
   }
+}
+if(location.hash){
+  const code=location.hash.slice(1)
+  // Retain only a non-sensitive marker across reloads, never the link key.
+  history.replaceState(null,'','/opened')
+  openLink(code)
+}else if(location.pathname==='/opened'){
+  unavailable('This page no longer has the key. Reopen the original link if it has views left.')
+}else{
+  form.hidden=false
 }
 window.addEventListener('hashchange',()=>location.reload())
 window.addEventListener('pagehide',()=>{

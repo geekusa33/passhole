@@ -41,12 +41,21 @@ export async function unlock(bytes,legacy=false,passphrase=null) {
   return {key,token}
 }
 
+// Never send the fragment or a usable reveal token for an availability check.
+export async function statusIdentifier(bytes,protectedLink,legacy=false) {
+  const input = protectedLink
+    ? new Uint8Array([...utf8.encode('Passhole p2 status '),...bytes])
+    : utf8.encode((await unlock(bytes,legacy)).token)
+  return hex(new Uint8Array(await crypto.subtle.digest('SHA-256',input)))
+}
+
 export async function seal(message,passphrase=null) {
   const bytes=crypto.getRandomValues(new Uint8Array(32))
   const {key,token}=await unlock(bytes,false,passphrase)
   const iv = crypto.getRandomValues(new Uint8Array(12))
   const encrypted = await crypto.subtle.encrypt({name:'AES-GCM',iv},key,utf8.encode(message))
-  return {token,payload:encode([...iv,...new Uint8Array(encrypted)]),code:fragment(bytes)}
+  const statusId=passphrase===null ? undefined : await statusIdentifier(bytes,true)
+  return {token,statusId,payload:encode([...iv,...new Uint8Array(encrypted)]),code:fragment(bytes)}
 }
 
 export async function read(payload,key) {

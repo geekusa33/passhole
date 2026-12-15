@@ -66,16 +66,25 @@ export async function postgres(options,branch=process.env.AMPLIFY_BACKEND_BRANCH
   return {
     allow, cleanup,
     close: () => {clearInterval(timer); return pool.end()},
-    create: ({token, payload, ttl, views}) => transaction(async client => {
+    async available(statusId){
+      const result=await pool.query(
+        // A previous server version can still insert during a rolling deploy.
+        `SELECT 1 FROM public.secrets
+         WHERE (status_id=$1 OR (status_id IS NULL AND encode(sha256(convert_to(token,'UTF8')),'hex')=$1))
+           AND remaining>0 AND expires>clock_timestamp() LIMIT 1`,
+        [statusId])
+      return result.rowCount>0
+    },
+    create: ({token, payload, ttl, views, statusId}) => transaction(async client => {
       // Serialize admissions across instances so parallel inserts respect the cap.
       await client.query('SELECT pg_advisory_xact_lock(749016)')
       await client.query('DELETE FROM public.secrets WHERE expires <= now()')
       const {rows} = await client.query('SELECT count(*)::integer AS total FROM public.secrets')
       if (rows[0].total >= 10000) return 503
       const result = await client.query(`
-        INSERT INTO public.secrets (token, payload, expires, remaining)
-        VALUES ($1, $2, clock_timestamp() + $3 * interval '1 second', $4)
-        ON CONFLICT DO NOTHING`, [token, payload, ttl, views])
+        INSERT INTO public.secrets (token, payload, expires, remaining, status_id)
+        VALUES ($1, $2, clock_timestamp() + $3 * interval '1 second', $4, $5)
+        ON CONFLICT DO NOTHING`, [token, payload, ttl, views, statusId])
       return result.rowCount ? 201 : 409
     }),
     consume: token => transaction(async client => {

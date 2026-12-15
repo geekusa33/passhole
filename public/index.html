@@ -42,12 +42,13 @@
 <p>Send passwords, API keys, and private notes with a self-destructing link.</p>
 </div>
 <section>
-<form autocomplete="off">
+<form autocomplete="off" hidden>
 <div class="row"><label for="secret">Your secret</label><button type="button" id="generate"><i data-icon="dice"></i>Generate password</button></div>
 <div class="box">
-<textarea id="secret" maxlength="2000" placeholder="Type or paste your secret here..." spellcheck="false" autocapitalize="off" required></textarea>
+<textarea id="secret" aria-describedby="count lengthWarning" placeholder="Type or paste your secret here..." spellcheck="false" autocapitalize="off" required></textarea>
 <div class="row"><small id="count">0 / 2,000</small><button type="button" id="hide" aria-label="Hide secret"><i data-icon="eye"></i></button></div>
 </div>
+<div id="lengthWarning" role="alert"></div>
 <div class="options">
 <label><i data-icon="timer"></i>Expires in<select id="ttl"><option value="600">10 minutes</option><option value="3600">1 hour</option><option value="86400" selected>24 hours</option><option value="604800">7 days</option></select><i data-icon="down"></i></label>
 <label><i data-icon="flame"></i>View limit<select id="views"><option value="1">1 view</option><option value="2">2 views</option><option value="3">3 views</option><option value="5">5 views</option></select><i data-icon="down"></i></label>

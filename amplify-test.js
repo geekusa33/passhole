@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {once} from 'node:events'
-import {randomBytes} from 'node:crypto'
+import {randomBytes,createHash} from 'node:crypto'
 import {createDatabaseConnector} from '@aws-amplifygen3/db-js'
 import pg from 'pg'
 import {postgres} from './.amplify/compute/default/app/postgres.js'
@@ -27,6 +27,8 @@ test('packaged server and Amplify dev server share atomic limits',async t=>{
   assert.ok(home.headers.has('strict-transport-security'))
   assert.equal(home.headers.get('cache-control'),'no-store')
   const token=randomBytes(32).toString('hex')
+  const statusId=createHash('sha256').update(token).digest('hex')
+  const status=async()=> (await post(packaged,'/status',{statusId})).status
   const sample={token,payload:randomBytes(64).toString('base64'),views:1,ttl:600}
   const query=sql=>pool.query(sql,[token])
   const count=async()=>(await query('SELECT 1 FROM public.secrets WHERE token=$1')).rowCount
@@ -34,6 +36,9 @@ test('packaged server and Amplify dev server share atomic limits',async t=>{
   for (const views of [1,3]) {
     assert.equal((await post(dev,'/create',{...sample,views})).status,201)
     assert.equal((await post(packaged,'/create',sample)).status,409)
+    assert.equal(await status(),204)
+    await query('UPDATE public.secrets SET status_id=NULL WHERE token=$1')
+    assert.equal(await status(),204)
     const responses=await Promise.all(Array.from({length:16},(_,i)=>
       post(i%2?dev:packaged,'/reveal',{token})))
     assert.equal(responses.filter(r=>r.status===200).length,views)
@@ -42,12 +47,14 @@ test('packaged server and Amplify dev server share atomic limits',async t=>{
       else assert.equal(res.status,404)
     }
     assert.equal(await count(),0)
+    assert.equal(await status(),404)
   }
   assert.equal((await post(packaged,'/create',sample)).status,201)
   const access=await pool.query(`SELECT has_table_privilege(role, 'public.secrets', 'SELECT,INSERT,UPDATE,DELETE') AS allowed
     FROM (VALUES ('anon'::name),('authenticated'::name)) AS roles(role)`)
   assert.ok(access.rows.every(row=>!row.allowed))
   await query('UPDATE public.secrets SET expires=now() WHERE token=$1')
+  assert.equal(await status(),404)
   assert.equal((await post(dev,'/reveal',{token})).status,404)
   assert.equal(await count(),0)
 })

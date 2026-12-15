@@ -13,23 +13,31 @@ test('limits, expiry, races and input validation',async t=>{
   const body={token,ttl:600,views:1,payload:'b'.repeat(64)}
   const post=async(path,data,origin=base)=>(await fetch(base+path,{method:'POST',headers:{origin,'Content-Type':'application/json'},body:JSON.stringify(data)})).status
   const reveal=()=>post('/reveal',{token})
+  const statusId=createHash('sha256').update(token).digest('hex')
+  const status=()=>post('/status',{statusId})
+  assert.equal(await post('/status',{token}),400)
+  assert.equal(await status(),404)
   for(const bad of [{ttl:1},{views:0},{views:6},{token:'bad'},{payload:'bad'}])
     assert.equal(await post('/create',{...body,...bad}),400)
   assert.equal(await post('/create',body,'https://example.org'),403)
   for(const views of [1,3]){
     assert.equal(await post('/create',{...body,views}),201)
     assert.equal(await post('/create',body),409)
+    assert.equal(await status(),204)
+    assert.equal(await status(),204)
     const results=await Promise.all(Array.from({length:15},reveal))
     assert.equal(results.filter(code=>code===200).length,views)
     assert.equal(results.filter(code=>code===404).length,15-views)
+    assert.equal(await status(),404)
   }
   assert.equal(await post('/create',body),201)
   now=600000
+  assert.equal(await status(),404)
   assert.equal(await reveal(),404)
 })
 
 import { seal, unlock, unpack, read } from './public/protocol.js'
-import { hkdfSync } from 'node:crypto'
+import { createHash, hkdfSync } from 'node:crypto'
 
 test('independent sender links, HKDF interoperability and tamper rejection',async()=>{
   const message='🔐'.repeat(1000)

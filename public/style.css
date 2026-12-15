@@ -64,7 +64,9 @@ dialog p{margin:0;font-size:15px}
 #result textarea{padding:15px;margin:20px 0;font-family:monospace}
 #result a{display:inline-block;font-size:15px;letter-spacing:inherit;color:var(--accent);margin-top:22px}
 [role=alert]:not(:empty){margin-top:20px;font-weight:600}
-[hidden]{display:none}
+#lengthWarning:not(:empty){margin-top:8px;color:#a32e16;font-size:14px}
+.dark #lengthWarning:not(:empty){color:#ffae98}
+[hidden]{display:none!important}
 @media(max-width:910px){
 .lock{left:-3%;width:100px;top:-14px}.plane{right:-4%;width:120px}
 }
