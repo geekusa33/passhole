@@ -12,14 +12,14 @@ Parameters:
     NoEcho: true
     Default: ''
     AllowedPattern: '^$|^[^@\s]+@[^@\s]+\.[^@\s]+$'
-  MonthlyAccountUSD:
-    Description: Optional AWS account-wide monthly cost notification in USD. Zero disables it.
+  MonthlyAmplifyUSD:
+    Description: Monthly Amplify tracking budget in USD. Set to zero to disable tracking.
     Type: Number
     MinValue: 0
     Default: 0
 Conditions:
   SendEmail: !Not [!Equals [!Ref AlertEmail, '']]
-  TrackCost: !And [!Condition SendEmail, !Not [!Equals [!Ref MonthlyAccountUSD, '0']]]
+  TrackCost: !Not [!Equals [!Ref MonthlyAmplifyUSD, '0']]
 Resources:
   Notifications:
     Type: AWS::SNS::Topic
@@ -74,7 +74,7 @@ Resources:
         why: Schedule cleanup independently of browser traffic.
         must: [Keep a single preview target.]
     Properties:
-      ScheduleExpression: rate(5 minutes)
+      ScheduleExpression: rate(1 hour)
       Targets:
         - Id: Cleanup
           Arn: !GetAtt Cleanup.Arn
@@ -93,8 +93,8 @@ Resources:
     Type: AWS::CloudWatch::Alarm
     Metadata:
       com.aws.cloudformation.Context:
-        why: Detect failed checks and a missing schedule.
-        must: [Treat missing error data as breaching.]
+        why: Detect a failed cleanup promptly.
+        must: [Use a separate invocation alarm for idle periods.]
     Properties:
       Namespace: AWS/Lambda
       MetricName: Errors
@@ -106,6 +106,26 @@ Resources:
       EvaluationPeriods: 1
       Threshold: 1
       ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [SendEmail, [!Ref Notifications], !Ref 'AWS::NoValue']
+  MissingCleanup:
+    Type: AWS::CloudWatch::Alarm
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Detect missed hourly invocations while allowing the backend to idle.
+        must: [Measure the cleanup worker only.]
+    Properties:
+      Namespace: AWS/Lambda
+      MetricName: Invocations
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref Cleanup
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 15
+      DatapointsToAlarm: 15
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
       TreatMissingData: breaching
       AlarmActions: !If [SendEmail, [!Ref Notifications], !Ref 'AWS::NoValue']
   Traffic:
@@ -129,26 +149,39 @@ Resources:
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
       AlarmActions: !If [SendEmail, [!Ref Notifications], !Ref 'AWS::NoValue']
-  AccountCost:
+  AmplifyCost:
     Type: AWS::Budgets::Budget
     Condition: TrackCost
     Metadata:
       com.aws.cloudformation.Context:
-        why: Notify the owner of account-wide actual spend.
-        must: [Only enable with explicit account-wide approval.]
+        why: Track monthly Amplify spend independently of the plan overage cap.
+        must: [Never broaden to account-wide spending.]
     Properties:
       Budget:
+        BudgetName: !Sub '${AWS::StackName}-Amplify'
         BudgetType: COST
         TimeUnit: MONTHLY
+        CostFilters:
+          Service: [Amplify, AWS Amplify, AWS Amplify Gen 3]
         BudgetLimit:
-          Amount: !Ref MonthlyAccountUSD
+          Amount: !Ref MonthlyAmplifyUSD
           Unit: USD
-      NotificationsWithSubscribers:
-        - Notification:
-            NotificationType: ACTUAL
-            ComparisonOperator: GREATER_THAN
-            Threshold: 100
-            ThresholdType: PERCENTAGE
-          Subscribers:
-            - Address: !Ref AlertEmail
-              SubscriptionType: EMAIL
+      NotificationsWithSubscribers: !If
+        - SendEmail
+        - - Notification:
+              NotificationType: ACTUAL
+              ComparisonOperator: GREATER_THAN
+              Threshold: 80
+              ThresholdType: PERCENTAGE
+            Subscribers:
+              - Address: !Ref AlertEmail
+                SubscriptionType: EMAIL
+          - Notification:
+              NotificationType: ACTUAL
+              ComparisonOperator: GREATER_THAN
+              Threshold: 100
+              ThresholdType: PERCENTAGE
+            Subscribers:
+              - Address: !Ref AlertEmail
+                SubscriptionType: EMAIL
+        - !Ref 'AWS::NoValue'
