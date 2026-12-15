@@ -1,0 +1,8 @@
+.secrets/
+amplify.local.json
+*.sqlite*
+.env*
+*.pem
+*.key
+.DS_Store
+/ops/

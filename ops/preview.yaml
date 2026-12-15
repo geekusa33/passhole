@@ -1,0 +1,154 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Passhole preview expiry checks and aggregate alarms without database access or request logging.
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+Parameters:
+  PreviewOrigin:
+    Type: String
+    AllowedPattern: 'https://preview-[a-z0-9-]+--passhole\.amplify\.app'
+  AlertEmail:
+    Type: String
+    NoEcho: true
+    Default: ''
+    AllowedPattern: '^$|^[^@\s]+@[^@\s]+\.[^@\s]+$'
+  MonthlyAccountUSD:
+    Description: Optional AWS account-wide monthly cost notification in USD. Zero disables it.
+    Type: Number
+    MinValue: 0
+    Default: 0
+Conditions:
+  SendEmail: !Not [!Equals [!Ref AlertEmail, '']]
+  TrackCost: !And [!Condition SendEmail, !Not [!Equals [!Ref MonthlyAccountUSD, '0']]]
+Resources:
+  Notifications:
+    Type: AWS::SNS::Topic
+    Condition: SendEmail
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Deliver aggregate alarm notices after subscription confirmation.
+        must: [Never send secret contents or links.]
+    Properties:
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref AlertEmail
+  WorkerRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Lambda only needs public HTTPS.
+        must: [No database grants or AWS API permissions.]
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+  Cleanup:
+    Type: AWS::Lambda::Function
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Wake idle preview compute and check the database cleanup path.
+        must: [Keep redirects disabled and never pass user data.]
+    Properties:
+      Role: !GetAtt WorkerRole.Arn
+      Runtime: nodejs22.x
+      Handler: index.handler
+      Timeout: 30
+      Environment:
+        Variables:
+          ORIGIN: !Ref PreviewOrigin
+      Code:
+        ZipFile: |
+          exports.handler = async () => {
+            const response = await fetch(process.env.ORIGIN+'/maintenance',{
+              method:'POST', redirect:'error', signal:AbortSignal.timeout(25000)
+            })
+            if (response.status !== 204) throw Error('Cleanup check failed')
+          }
+  Tick:
+    Type: AWS::Events::Rule
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Schedule cleanup independently of browser traffic.
+        must: [Keep a single preview target.]
+    Properties:
+      ScheduleExpression: rate(5 minutes)
+      Targets:
+        - Id: Cleanup
+          Arn: !GetAtt Cleanup.Arn
+  Permit:
+    Type: AWS::Lambda::Permission
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Only this event rule may invoke the scheduled function.
+        must: [Scope to the rule ARN.]
+    Properties:
+      FunctionName: !Ref Cleanup
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt Tick.Arn
+  CleanupErrors:
+    Type: AWS::CloudWatch::Alarm
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Detect failed checks and a missing schedule.
+        must: [Treat missing error data as breaching.]
+    Properties:
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref Cleanup
+      Statistic: Sum
+      Period: 600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: breaching
+      AlarmActions: !If [SendEmail, [!Ref Notifications], !Ref 'AWS::NoValue']
+  Traffic:
+    Type: AWS::CloudWatch::Alarm
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Identify unexpected request volume without recording IPs.
+        must: [Scope to preview.]
+    Properties:
+      Namespace: AWS/AmplifyGen3
+      MetricName: WebRequests
+      Dimensions:
+        - Name: AppName
+          Value: passhole
+        - Name: EnvironmentName
+          Value: preview
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1000
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: !If [SendEmail, [!Ref Notifications], !Ref 'AWS::NoValue']
+  AccountCost:
+    Type: AWS::Budgets::Budget
+    Condition: TrackCost
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Notify the owner of account-wide actual spend.
+        must: [Only enable with explicit account-wide approval.]
+    Properties:
+      Budget:
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: !Ref MonthlyAccountUSD
+          Unit: USD
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - Address: !Ref AlertEmail
+              SubscriptionType: EMAIL

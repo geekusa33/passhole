@@ -1,0 +1,12 @@
+{
+  "name": "passhole",
+  "env": { "production": {}, "preview": {} },
+  "deploy": {
+    "install": "npm ci --include=dev --ignore-scripts",
+    "build": "npm run build",
+    "output_directory": ".amplify"
+  },
+  "backend": {
+    "auth": { "emailAndPassword": { "enabled": false } }
+  }
+}

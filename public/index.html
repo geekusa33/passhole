@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Passhole · Secure secret sharing</title>
+<link rel="icon" href="/mark.svg">
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" type="module"></script>
+</head>
+<body>
+<header><a href="/"><img src="/mark.svg" alt="" width="43" height="43">Passhole</a>
+<nav><button id="help"><i data-icon="help"></i>How it works</button><button id="theme" aria-label="Toggle dark mode"><i data-icon="moon"></i></button></nav></header>
+<main>
+<div class="hero">
+<svg class="lock" viewBox="0 0 150 140" aria-hidden="true">
+<g stroke="#191928" stroke-linecap="round" stroke-linejoin="round">
+<g transform="rotate(-15 78 77)">
+<path d="M55 69V48a23 23 0 0 1 46 0v21" fill="none" stroke-width="16"/>
+<path d="M55 69V48a23 23 0 0 1 46 0v21" fill="none" stroke="#fffdf5" stroke-width="9"/>
+<rect x="43" y="59" width="78" height="58" rx="12" fill="#191928" stroke-width="3"/>
+<rect x="39" y="54" width="78" height="58" rx="12" fill="#b8a0ff" stroke-width="3.5"/>
+<path d="M47 73v-6q0-5 6-5h12" stroke="white" fill="none" stroke-width="4"/>
+<path d="M74 85a8 8 0 1 1 8 0l2 11H72Z" fill="#191928"/>
+</g>
+<path d="M20 29q3 15 15 16-12 2-15 17-2-15-15-17 13-1 15-16ZM118 9q1 10 10 11-9 2-10 11-2-9-10-11 8-1 10-11Z" stroke-width="2.6" fill="#ffd453"/>
+<path d="m120 45 10-7m-5 17 14-2M27 108l-9 6m18 2-5 10" stroke-width="3.7"/>
+</g></svg>
+<svg class="plane" viewBox="0 0 192 150" aria-hidden="true">
+<g stroke="#191928" stroke-linejoin="round" stroke-linecap="round">
+<path d="M5 116C73 150 103 78 71 84S66 140 112 81" stroke-width="2.6" stroke-dasharray="6 7" fill="none"/>
+<g stroke-width="3.3">
+<path d="M74 45 176 14 144 99 119 72 101 86 102 60Z" fill="#ff946f"/>
+<path d="m102 60 74-46-64 53-11 19Z" fill="#fff5d8"/>
+<path d="m112 67 7 5-18 14Z" fill="#191928"/>
+<path d="m89 46 28-9" stroke="white"/>
+<path d="m57 34-8-7m20-2-3-12M173 85l10 1M168 95l7 6"/>
+</g>
+<path d="M133 111q2 13 13 15-11 1-13 15-2-14-13-15 11-2 13-15Z" fill="#ffda56" stroke-width="2.5"/>
+</g></svg>
+<h1>Share a <span>secret<svg viewBox="0 0 220 20" preserveAspectRatio="none" aria-hidden="true"><path d="M4 15Q86 -4 215 9Q155 7 50 18" stroke="#52dcb0" stroke-width="6" fill="none" stroke-linecap="round"/></svg></span>.</h1>
+<p>Send passwords, API keys, and private notes with a self-destructing link.</p>
+</div>
+<section>
+<form autocomplete="off">
+<div class="row"><label for="secret">Your secret</label><button type="button" id="generate"><i data-icon="dice"></i>Generate password</button></div>
+<div class="box">
+<textarea id="secret" maxlength="2000" placeholder="Type or paste your secret here..." spellcheck="false" autocapitalize="off" required></textarea>
+<div class="row"><small id="count">0 / 2,000</small><button type="button" id="hide" aria-label="Hide secret"><i data-icon="eye"></i></button></div>
+</div>
+<div class="options">
+<label><i data-icon="timer"></i>Expires in<select id="ttl"><option value="600">10 minutes</option><option value="3600">1 hour</option><option value="86400" selected>24 hours</option><option value="604800">7 days</option></select><i data-icon="down"></i></label>
+<label><i data-icon="flame"></i>View limit<select id="views"><option value="1">1 view</option><option value="2">2 views</option><option value="3">3 views</option><option value="5">5 views</option></select><i data-icon="down"></i></label>
+</div>
+<details id="protect">
+<summary>Add a passphrase</summary>
+<label for="pass">Use at least 12 characters. Send it separately.</label>
+<input type="password" id="pass" autocomplete="new-password" minlength="12" maxlength="256" disabled>
+</details>
+<button class="primary"><i data-icon="link"></i>Create secure link</button>
+</form>
+<div id="result" hidden>
+<h2></h2><p></p>
+<label id="prompt" hidden>Passphrase<input type="password" id="phrase" autocomplete="off" maxlength="256"></label>
+<textarea autocomplete="off" readonly hidden aria-label="Result" spellcheck="false"></textarea>
+<button class="primary" id="action"></button>
+<button id="clear" hidden>Clear now</button>
+<a href="/">Create another link</a>
+</div>
+<div role="alert"></div>
+</section>
+<aside><span><i data-icon="shield"></i>AES-256-GCM encrypted</span><span><i data-icon="flame"></i>Self-destructing</span><span><i data-icon="user"></i>No account needed</span></aside>
+</main>
+<dialog><button aria-label="Close" id="close"><i data-icon="close"></i></button>
+<h2>How it works</h2>
+<h3>1. Create a link</h3><p>Enter your secret, choose the expiration and view limit, then create a link. Your browser encrypts the message before sending it.</p>
+<h3>2. Send it privately</h3><p>Share the link privately. For extra protection, add a unique passphrase and send it through a different channel. Without a passphrase, anyone with the link can reveal the secret.</p>
+<h3>3. Reveal and delete</h3><p>The recipient opens the link and selects Reveal secret. Each reveal counts even if the connection drops. The server deletes the encrypted secret after the last view and blocks access at expiry. Recipients can still save a copy.</p>
+</dialog>
+</body></html>

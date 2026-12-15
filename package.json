@@ -1,0 +1,28 @@
+{
+  "name": "passhole",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node amplify-server.js",
+    "test": "node --test test.js",
+    "test:browser": "node browser.js",
+    "build": "adapter-nodejs build --entrypoint amplify-server.js && node check-build.js",
+    "test:amplify": "npm run build && node --test amplify-test.js && node browser.js --amplify"
+  },
+  "devDependencies": {
+    "@fontsource-variable/inter": "^5.3.2",
+    "playwright-core": "^1.66.0",
+    "@aws-amplifygen3/adapter-nodejs": "1.0.0"
+  },
+  "dependencies": {
+    "@aws-amplifygen3/db-js": "1.0.0",
+    "pg": "8.23.1"
+  },
+  "overrides": {
+    "tar": "^8.0.2"
+  }
+}
